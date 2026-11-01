@@ -44,3 +44,8 @@ captures/
 output/
 *.log
 settings.json
+tanklapse_captures/
+
+# PyInstaller
+*.spec
+*.exe

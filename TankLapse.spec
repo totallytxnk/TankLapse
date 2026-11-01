@@ -1,18 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('assets/icon.png', 'assets'), ('assets/icon.ico', 'assets')]
 binaries = []
-hiddenimports = ['tanklapse', 'tanklapse.app', 'tanklapse.capture', 'tanklapse.video', 'mss', 'mss.windows', 'mss.linux', 'mss.darwin', 'PIL', 'PIL.Image']
-hiddenimports += collect_submodules('tanklapse')
+hiddenimports = ['mss', 'mss.windows', 'mss.linux', 'mss.darwin', 'PIL', 'PIL.Image', 'pystray', 'keyboard']
 tmp_ret = collect_all('mss')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('pystray')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
     ['run.py'],
-    pathex=['.'],
+    pathex=[],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -44,4 +44,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['assets/icon.ico'],
 )

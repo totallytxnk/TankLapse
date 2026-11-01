@@ -2,12 +2,14 @@
 Video stitching module for TankLapse.
 
 Uses system FFmpeg to turn sequential image frames into a high-framerate MP4.
+Supports CRF (quality) or bitrate encode modes.
 """
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -20,10 +22,9 @@ def check_ffmpeg() -> bool:
 def _detect_extension(frames_dir: Path) -> str:
     """Look at actual files on disk to find the frame extension."""
     for ext in ("jpg", "jpeg", "png"):
-        matches = list(frames_dir.glob(f"frame_*.{ext}"))
-        if matches:
+        if list(frames_dir.glob(f"frame_*.{ext}")):
             return ext
-    return "jpg"  # fallback
+    return "jpg"
 
 
 def stitch_frames(
@@ -33,13 +34,15 @@ def stitch_frames(
     image_format: str = "jpg",
     crf: int = 23,
     preset: str = "medium",
+    encode_mode: str = "crf",
+    bitrate: str = "500k",
     on_progress: Optional[Callable[[str], None]] = None,
 ) -> Path:
     """
     Stitch sequential frames into an MP4 using FFmpeg.
 
-    Frames are expected to be named frame_00000000.jpg / .png / .jpeg
-    Extension is auto-detected from files on disk when possible.
+    encode_mode: "crf" (default) or "bitrate"
+    bitrate: e.g. "100k", "1M" — no artificial minimum
     """
     if not check_ffmpeg():
         raise RuntimeError(
@@ -52,19 +55,13 @@ def stitch_frames(
     frames_dir = Path(frames_dir)
     output_path = Path(output_path)
 
-    # Prefer what is actually on disk over the UI setting
     ext = _detect_extension(frames_dir)
-    # Normalise jpeg → jpg for the pattern (FFmpeg is fine with either,
-    # but our saver always writes .jpg for JPEG)
     if ext == "jpeg":
         ext = "jpg"
 
     pattern = str(frames_dir / f"frame_%08d.{ext}")
-
-    # If files were saved as .jpeg (old bug), try that pattern too
     if not list(frames_dir.glob(f"frame_*.{ext}")):
-        jpeg_files = list(frames_dir.glob("frame_*.jpeg"))
-        if jpeg_files:
+        if list(frames_dir.glob("frame_*.jpeg")):
             ext = "jpeg"
             pattern = str(frames_dir / f"frame_%08d.{ext}")
 
@@ -75,7 +72,17 @@ def stitch_frames(
         "-i", pattern,
         "-c:v", "libx264",
         "-preset", preset,
-        "-crf", str(crf),
+    ]
+
+    if encode_mode == "bitrate":
+        rate = (bitrate or "500k").strip()
+        if not rate:
+            rate = "500k"
+        cmd += ["-b:v", rate, "-maxrate", rate, "-bufsize", _bufsize_for(rate)]
+    else:
+        cmd += ["-crf", str(crf)]
+
+    cmd += [
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",
         str(output_path),
@@ -108,8 +115,43 @@ def stitch_frames(
     return output_path
 
 
+def _bufsize_for(rate: str) -> str:
+    """Rough 2x bufsize from bitrate string like 500k / 1M."""
+    rate = rate.strip().lower()
+    try:
+        if rate.endswith("k"):
+            val = float(rate[:-1]) * 2
+            return f"{int(val)}k"
+        if rate.endswith("m"):
+            val = float(rate[:-1]) * 2
+            return f"{val:g}M"
+        return str(int(float(rate) * 2))
+    except ValueError:
+        return "1000k"
+
+
 def estimate_video_duration(frame_count: int, fps: int) -> float:
-    """Return expected video length in seconds."""
     if fps <= 0:
         return 0.0
     return frame_count / fps
+
+
+def open_in_explorer(path: Path) -> None:
+    """Open the system file manager with the file selected (Windows) or folder."""
+    path = Path(path).resolve()
+    try:
+        if sys.platform == "win32":
+            if path.is_file():
+                subprocess.Popen(["explorer", "/select,", str(path)])
+            else:
+                subprocess.Popen(["explorer", str(path)])
+        elif sys.platform == "darwin":
+            if path.is_file():
+                subprocess.Popen(["open", "-R", str(path)])
+            else:
+                subprocess.Popen(["open", str(path)])
+        else:
+            folder = path if path.is_dir() else path.parent
+            subprocess.Popen(["xdg-open", str(folder)])
+    except OSError:
+        pass
