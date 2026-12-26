@@ -5,6 +5,8 @@ TankLapse – Lightweight interval screenshot capture & timelapse utility.
 
 from __future__ import annotations
 
+import logging
+import os
 import sys
 import threading
 import tkinter as tk
@@ -20,6 +22,7 @@ from .video import (
     stitch_frames,
     estimate_video_duration,
     open_in_explorer,
+    terminate_ffmpeg,
 )
 
 
@@ -131,6 +134,7 @@ class TankLapseApp(tk.Tk):
         self.hk_toggle_var = tk.StringVar(value=self._cfg.get("hotkey_toggle", "ctrl+shift+s"))
         self.hk_stitch_var = tk.StringVar(value=self._cfg.get("hotkey_stitch", "ctrl+shift+t"))
         self.hk_show_var = tk.StringVar(value=self._cfg.get("hotkey_show", "ctrl+shift+l"))
+        self.hotkeys_enabled_var = tk.BooleanVar(value=bool(self._cfg.get("hotkeys_enabled", True)))
 
         self._set_window_icon()
         self._build_ui()
@@ -171,11 +175,21 @@ class TankLapseApp(tk.Tk):
         self.crf_var.set(int(self._cfg.get("crf", 23)))
         self.auto_stitch_var.set(bool(self._cfg.get("auto_stitch", True)))
 
+        saved_idx = int(self._cfg.get("monitor_index", 1))
+        for i, v in enumerate(self.monitor_combo["values"]):
+            try:
+                if int(str(v).split()[0]) == saved_idx:
+                    self.monitor_combo.current(i)
+                    break
+            except Exception:
+                logging.exception("Monitor restore failed")
+
     def _persist(self) -> None:
         save_settings({
             "hotkey_toggle": self.hk_toggle_var.get().strip().lower(),
             "hotkey_stitch": self.hk_stitch_var.get().strip().lower(),
             "hotkey_show": self.hk_show_var.get().strip().lower(),
+            "hotkeys_enabled": self.hotkeys_enabled_var.get(),
             "encode_mode": self.encode_mode_var.get(),
             "bitrate": self.bitrate_var.get().strip(),
             "crf": self.crf_var.get(),
@@ -185,6 +199,7 @@ class TankLapseApp(tk.Tk):
             "format": self.format_var.get(),
             "quality": self.quality_var.get(),
             "output_dir": self._full_output_path,
+            "monitor_index": self._get_monitor_index(),
         })
 
     # ------------------------------------------------------------------ UI
@@ -258,8 +273,11 @@ class TankLapseApp(tk.Tk):
                         value="bitrate").pack(side=tk.LEFT, padx=(8, 4))
         ttk.Entry(row_enc, textvariable=self.bitrate_var, width=8).pack(side=tk.LEFT)
 
-        # Hotkeys
-        row_hk1 = ttk.Frame(self.adv_frame)
+        # Hotkeys enabled toggle
+        row_hke = ttk.Frame(self.adv_frame)
+        row_hke.pack(fill=tk.X, pady=2)
+        ttk.Checkbutton(row_hke, text="Enable global shortcuts", variable=self.hotkeys_enabled_var,
+                        command=self._on_hotkeys_toggle).pack(side=tk.LEFT)
         row_hk1.pack(fill=tk.X, pady=2)
         ttk.Label(row_hk1, text="Start/Stop", width=9, anchor=tk.W).pack(side=tk.LEFT)
         HotkeyEntry(row_hk1, textvariable=self.hk_toggle_var).pack(side=tk.LEFT)
@@ -369,16 +387,24 @@ class TankLapseApp(tk.Tk):
         if self.capture and self.capture.is_running:
             self.capture.stop()
         self._unregister_hotkeys()
+        terminate_ffmpeg()
         if self._tray_icon is not None:
             try:
                 self._tray_icon.stop()
-            except Exception:
-                pass
-        self.destroy()
+            except Exception as exc:
+                logging.exception("Tray teardown failed: %s", exc)
+        try:
+            self.destroy()
+        except Exception as exc:
+            logging.exception("Destroy failed: %s", exc)
 
     # ------------------------------------------------------------------ hotkeys
     def _register_hotkeys(self) -> None:
         self._unregister_hotkeys()
+        if not self.hotkeys_enabled_var.get():
+            self._log("Global shortcuts disabled")
+            self._persist()
+            return
         try:
             import keyboard
         except ImportError:
@@ -389,14 +415,32 @@ class TankLapseApp(tk.Tk):
             t = self.hk_toggle_var.get().strip().lower() or "ctrl+shift+s"
             s = self.hk_stitch_var.get().strip().lower() or "ctrl+shift+t"
             h = self.hk_show_var.get().strip().lower() or "ctrl+shift+l"
-            keyboard.add_hotkey(t, lambda: self.after(0, self._toggle_capture))
+            keyboard.add_hotkey(t, lambda: self.after(0, lambda: self._toggle_capture_hotkey()))
             keyboard.add_hotkey(s, lambda: self.after(0, self._manual_stitch))
             keyboard.add_hotkey(h, lambda: self.after(0, self._toggle_visibility))
             self._hotkeys_registered = True
             self._log(f"Hotkeys  {t}  |  {s}  |  {h}")
             self._persist()
         except Exception as exc:
+            logging.exception("Hotkey registration failed")
             self._log(f"Hotkey error: {exc}")
+
+    def _on_hotkeys_toggle(self) -> None:
+        if self.hotkeys_enabled_var.get():
+            self._register_hotkeys()
+        else:
+            self._unregister_hotkeys()
+            self._log("Global shortcuts disabled")
+            self._persist()
+
+    def _toggle_capture_hotkey(self) -> None:
+        self._toggle_capture_via_hotkey()
+
+    def _toggle_capture_via_hotkey(self) -> None:
+        if self.capture and self.capture.is_running:
+            self.stop_capture(confirm=False)
+        else:
+            self._start_capture()
 
     def _unregister_hotkeys(self) -> None:
         if not self._hotkeys_registered:
@@ -404,8 +448,8 @@ class TankLapseApp(tk.Tk):
         try:
             import keyboard
             keyboard.unhook_all_hotkeys()
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.exception("Hotkey unregistration failed: %s", exc)
         self._hotkeys_registered = False
 
     def _toggle_visibility(self) -> None:
@@ -452,14 +496,28 @@ class TankLapseApp(tk.Tk):
     def _get_monitor_index(self) -> int:
         sel = self.monitor_var.get()
         try:
-            return int(sel.split()[0])
+            idx = int(sel.split()[0])
         except Exception:
-            return 1
+            idx = int(self._cfg.get("monitor_index", 1))
+        # validate against available monitors
+        try:
+            mons = CaptureEngine.list_monitors()
+            valid = {m["index"] for m in mons}
+            if idx not in valid:
+                if 1 in valid:
+                    idx = 1
+                elif valid:
+                    idx = sorted(valid)[0]
+                else:
+                    idx = 0
+        except Exception as exc:
+            logging.exception("Monitor enumeration failed: %s", exc)
+        return idx
 
     # ------------------------------------------------------------------ capture
     def _toggle_capture(self) -> None:
         if self.capture and self.capture.is_running:
-            self._stop_capture()
+            self.stop_capture(confirm=True)
         else:
             self._start_capture()
 
@@ -491,7 +549,10 @@ class TankLapseApp(tk.Tk):
         self._persist()
         self._poll_status()
 
-    def _stop_capture(self) -> None:
+    def stop_capture(self, confirm: bool = False) -> None:
+        if confirm:
+            if not messagebox.askyesno("Stop capture", "Stop the current capture session?"):
+                return
         if not self.capture:
             return
 
@@ -571,11 +632,13 @@ class TankLapseApp(tk.Tk):
                     crf=crf,
                     encode_mode=mode,
                     bitrate=bitrate,
-                    on_progress=lambda line: self.after(0, lambda l=line: self._log(l)),
+                    on_progress=lambda line: (None if self._quitting else self.after(0, lambda l=line: self._log(l))),
                 )
-                self.after(0, lambda: self._stitch_done(result, len(frames), duration))
+                if not self._quitting:
+                    self.after(0, lambda: self._stitch_done(result, len(frames), duration))
             except Exception as exc:
-                self.after(0, lambda: self._stitch_failed(exc))
+                if not self._quitting:
+                    self.after(0, lambda: self._stitch_failed(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -595,6 +658,12 @@ class TankLapseApp(tk.Tk):
 
 
 def main() -> None:
+    import logging
+    from logging.handlers import RotatingFileHandler
+    from .settings import config_dir
+    d = config_dir()
+    handler = RotatingFileHandler(d / "tanklapse.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     app = TankLapseApp()
     app.mainloop()
 

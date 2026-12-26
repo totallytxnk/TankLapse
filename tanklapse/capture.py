@@ -82,7 +82,7 @@ class CaptureEngine:
             return
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=self.interval + 2.0)
+            self._thread.join(timeout=2.0)
         self._running = False
 
     def _capture_loop(self) -> None:
@@ -123,16 +123,11 @@ class CaptureEngine:
                         if self.on_error:
                             self.on_error(exc)
 
-                    # Precise interval — never pass a negative sleep
+                    # Precise interval — stop wakes immediately
                     elapsed = time.perf_counter() - loop_start
                     sleep_time = self.interval - elapsed
-                    if sleep_time > 0.001:
-                        end_wait = time.perf_counter() + sleep_time
-                        while not self._stop_event.is_set():
-                            remaining = end_wait - time.perf_counter()
-                            if remaining <= 0:
-                                break
-                            time.sleep(min(0.05, remaining))
+                    if sleep_time > 0:
+                        self._stop_event.wait(timeout=sleep_time)
 
         except Exception as exc:
             if self.on_error:

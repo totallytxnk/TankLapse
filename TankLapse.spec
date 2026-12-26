@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('assets/icon.png', 'assets'), ('assets/icon.ico', 'assets')]
 binaries = []
-hiddenimports = ['mss', 'mss.windows', 'mss.linux', 'mss.darwin', 'PIL', 'PIL.Image', 'pystray', 'keyboard']
+hiddenimports = ['mss', 'PIL', 'PIL.Image', 'pystray', 'keyboard']
 tmp_ret = collect_all('mss')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('pystray')

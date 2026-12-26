@@ -11,7 +11,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+import logging
+
+logger = logging.getLogger("tanklapse.video")
+
+_CURRENT_PROCESS: Optional[subprocess.Popen] = None
 
 
 def check_ffmpeg() -> bool:
@@ -52,12 +56,16 @@ def stitch_frames(
             "  Linux   : `sudo apt install ffmpeg` (or equivalent)"
         )
 
+    global _CURRENT_PROCESS
     frames_dir = Path(frames_dir)
     output_path = Path(output_path)
 
     ext = _detect_extension(frames_dir)
     if ext == "jpeg":
         ext = "jpg"
+    passed = (image_format or "").lower().lstrip(".")
+    if passed and passed != ext:
+        logger.warning("image_format %s differs from detected extension %s; using %s", passed, ext, ext)
 
     pattern = str(frames_dir / f"frame_%08d.{ext}")
     if not list(frames_dir.glob(f"frame_*.{ext}")):
@@ -98,6 +106,7 @@ def stitch_frames(
         text=True,
         universal_newlines=True,
     )
+    _CURRENT_PROCESS = process
 
     if process.stdout:
         for line in process.stdout:
@@ -106,6 +115,7 @@ def stitch_frames(
                 on_progress(line)
 
     return_code = process.wait()
+    _CURRENT_PROCESS = None
     if return_code != 0:
         raise RuntimeError(f"FFmpeg failed with exit code {return_code}")
 
@@ -134,6 +144,25 @@ def estimate_video_duration(frame_count: int, fps: int) -> float:
     if fps <= 0:
         return 0.0
     return frame_count / fps
+
+
+
+def terminate_ffmpeg(timeout: float = 3.0) -> None:
+    global _CURRENT_PROCESS
+    proc = _CURRENT_PROCESS
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=timeout)
+    except Exception as exc:
+        logger.exception("Failed to terminate ffmpeg: %s", exc)
+    finally:
+        _CURRENT_PROCESS = None
 
 
 def open_in_explorer(path: Path) -> None:

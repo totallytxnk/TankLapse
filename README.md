@@ -63,7 +63,7 @@ python -m tanklapse
 3. Choose desired **output FPS** and CRF (video quality).
 4. Click **Start Capture**.
 5. Work as usual – TankLapse quietly writes frames to disk.
-6. Click **Stop**. If “Automatically stitch” is enabled, an MP4 is created immediately.
+6. Click **Stop**. If “Automatically stitch” is enabled, an MP4 is created immediately. Global shortcuts can be toggled in Advanced.
 7. You can also click **Stitch existing frames** later on any session folder.
 
 ### Frame naming
@@ -88,6 +88,7 @@ TankLapse/
 │   ├── __main__.py
 │   ├── app.py          # Tkinter GUI
 │   ├── capture.py      # Interval screenshot engine (disk-first)
+│   ├── settings.py     # Persistent per-user settings
 │   └── video.py        # FFmpeg stitching helper
 ├── requirements.txt
 ├── LICENSE
@@ -108,8 +109,8 @@ You can leave it running for days; memory usage stays flat.
 
 ## Roadmap / Ideas for contributors
 
-- [ ] System tray icon + minimize-to-tray
-- [ ] Global hotkeys (start/stop)
+- [x] System tray icon + minimize-to-tray
+- [x] Global hotkeys (start/stop)
 - [ ] Pause when user is idle
 - [ ] Region / window capture (not just full monitor)
 - [ ] Optional audio track
@@ -119,11 +120,16 @@ You can leave it running for days; memory usage stays flat.
 
 Pull requests are very welcome!
 
+## Settings & Logs
+
+TankLapse stores `settings.json` and `tanklapse.log` in a per-user config directory:
+
+- Windows: `%APPDATA%\TankLapse`
+- macOS: `~/Library/Application Support/TankLapse`
+- Linux: `$XDG_CONFIG_HOME/tanklapse` (fallback `~/.config/tanklapse`)
+
+Legacy `settings.json` next to the executable is migrated automatically on first run.
+
 ## License
 
 MIT – see [LICENSE](LICENSE).
-
----
-
-Made for long sessions and peace of mind.  
-Happy timelapsing! 🎬
